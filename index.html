@@ -1067,6 +1067,7 @@
 
       <!-- Tabs Bar -->
       <div class="px-4 sm:px-6 py-2.5 border-b flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0" style="border-color: var(--border-subtle); background: var(--bg-card-solid);" id="adminTabsBar">
+        <button type="button" data-admin-tab="analytics" class="admin-tab-btn px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap border" style="border-color: var(--border-subtle); background: var(--bg-elevated);">إحصائيات الزيارات</button>
         <button type="button" data-admin-tab="general" class="admin-tab-btn pill-active px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap border" style="border-color: var(--border-subtle);">الهوية والأرقام</button>
         <button type="button" data-admin-tab="colors" class="admin-tab-btn px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap border" style="border-color: var(--border-subtle); background: var(--bg-elevated);">الألوان والمظهر</button>
         <button type="button" data-admin-tab="visibility" class="admin-tab-btn px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap border" style="border-color: var(--border-subtle); background: var(--bg-elevated);">إظهار وإخفاء</button>
@@ -1093,7 +1094,9 @@
     (function () {
       const STORAGE_KEY = "fast_service_cms_v2";
       const PASS_KEY = "fast_service_admin_pass_v2";
+      const ANALYTICS_KEY = "fast_service_analytics_v1";
       const DEFAULT_PASS = "fast2026";
+      const ARABIC_MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
       const DEFAULT_LOGO_SRC = document.querySelector(".brand-logo-img") ? document.querySelector(".brand-logo-img").getAttribute("src") : "";
 
       // =========================================================
@@ -1451,6 +1454,122 @@
       }
 
       // =========================================================
+      // نظام إحصائيات الزيارات اليومية والشهرية والسنوية وسجل التفاعلات
+      // =========================================================
+      function getTodayParts() {
+        const now = new Date();
+        const y = String(now.getFullYear());
+        const m = now.getMonth(); // 0..11
+        const d = String(now.getDate()).padStart(2, "0");
+        const mo = String(m + 1).padStart(2, "0");
+        const hh = String(now.getHours()).padStart(2, "0");
+        const mm = String(now.getMinutes()).padStart(2, "0");
+        return { year: y, monthIdx: m, dateKey: `${y}-${mo}-${d}`, timeStr: `${hh}:${mm}`, iso: now.toISOString() };
+      }
+
+      function createEmptyYear() {
+        return { total: 0, months: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], days: {} };
+      }
+
+      function loadAnalytics() {
+        try {
+          const raw = localStorage.getItem(ANALYTICS_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            return {
+              years: parsed.years && typeof parsed.years === "object" ? parsed.years : {},
+              clickCounts: parsed.clickCounts && typeof parsed.clickCounts === "object" ? parsed.clickCounts : {},
+              reachedSteps: Object.assign({
+                "دخول الموقع": 0,
+                "تصفح البرامج": 0,
+                "قراءة تفاصيل خدمة": 0,
+                "فتح مركز التحميل": 0,
+                "الوصول لنموذج الطلب": 0,
+                "إرسال طلب واتساب": 0
+              }, parsed.reachedSteps || {}),
+              logs: Array.isArray(parsed.logs) ? parsed.logs : []
+            };
+          }
+        } catch (e) {}
+        return {
+          years: {},
+          clickCounts: {},
+          reachedSteps: {
+            "دخول الموقع": 0,
+            "تصفح البرامج": 0,
+            "قراءة تفاصيل خدمة": 0,
+            "فتح مركز التحميل": 0,
+            "الوصول لنموذج الطلب": 0,
+            "إرسال طلب واتساب": 0
+          },
+          logs: []
+        };
+      }
+
+      function saveAnalytics(data) {
+        try {
+          localStorage.setItem(ANALYTICS_KEY, JSON.stringify(data));
+        } catch (e) {}
+      }
+
+      let analyticsData = loadAnalytics();
+      let selectedAnalyticsYear = getTodayParts().year;
+      let selectedLogFilter = "all";
+      const sessionReachedSections = {};
+
+      function ensureYearBucket(yearStr) {
+        if (!analyticsData.years[yearStr]) {
+          analyticsData.years[yearStr] = createEmptyYear();
+        }
+        if (!Array.isArray(analyticsData.years[yearStr].months) || analyticsData.years[yearStr].months.length !== 12) {
+          analyticsData.years[yearStr].months = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        }
+        if (!analyticsData.years[yearStr].days) {
+          analyticsData.years[yearStr].days = {};
+        }
+        return analyticsData.years[yearStr];
+      }
+
+      function recordPageVisit() {
+        const t = getTodayParts();
+        const yb = ensureYearBucket(t.year);
+        yb.days[t.dateKey] = (yb.days[t.dateKey] || 0) + 1;
+        yb.months[t.monthIdx] = (yb.months[t.monthIdx] || 0) + 1;
+        yb.total = (yb.total || 0) + 1;
+        analyticsData.reachedSteps["دخول الموقع"] = (analyticsData.reachedSteps["دخول الموقع"] || 0) + 1;
+        analyticsData.logs.unshift({
+          ts: t.iso,
+          date: t.dateKey,
+          time: t.timeStr,
+          category: "visit",
+          label: "زيارة جديدة للموقع",
+          detail: `تم فتح الصفحة الرئيسية (${window.innerWidth < 768 ? "موبايل" : (window.innerWidth < 1024 ? "تابلت" : "كمبيوتر")})`
+        });
+        if (analyticsData.logs.length > 300) analyticsData.logs.length = 300;
+        saveAnalytics(analyticsData);
+      }
+
+      function trackEvent(category, label, detail, funnelStep) {
+        const t = getTodayParts();
+        ensureYearBucket(t.year);
+        analyticsData.clickCounts[label] = (analyticsData.clickCounts[label] || 0) + 1;
+        if (funnelStep) {
+          analyticsData.reachedSteps[funnelStep] = (analyticsData.reachedSteps[funnelStep] || 0) + 1;
+        }
+        analyticsData.logs.unshift({
+          ts: t.iso,
+          date: t.dateKey,
+          time: t.timeStr,
+          category: category,
+          label: label,
+          detail: detail || ""
+        });
+        if (analyticsData.logs.length > 300) analyticsData.logs.length = 300;
+        saveAnalytics(analyticsData);
+      }
+
+
+      // =========================================================
       // حالة التشغيل (Runtime State)
       // =========================================================
       let siteConfig = loadConfig();
@@ -1460,7 +1579,7 @@
       let currentDownloadApp = "center_pro";
       let activeModalService = null;
       let isAdminAuthenticated = false;
-      let activeAdminTab = "general";
+      let activeAdminTab = "analytics";
 
       function refreshIcons() {
         if (window.lucide && typeof window.lucide.createIcons === "function") {
@@ -1632,7 +1751,10 @@
 
       document.querySelectorAll(".persona-btn").forEach(function (btn) {
         btn.addEventListener("click", function () {
-          renderPersona(btn.getAttribute("data-persona"));
+          const pk = btn.getAttribute("data-persona");
+          renderPersona(pk);
+          const pNames = { teacher: "مسار المدرس", center: "مسار صاحب السنتر", company: "مسار الشركة" };
+          trackEvent("interact", "الموجّه الذكي: " + (pNames[pk] || pk), "اختار الزائر صفته من الموجّه الذكي");
         });
       });
 
@@ -1662,6 +1784,8 @@
           tab.addEventListener("click", function () {
             currentSoftware = tab.getAttribute("data-sw");
             renderSoftwareTabsAndContent();
+            const swObj = siteConfig.softwareList.find(x => x.id === currentSoftware);
+            trackEvent("software", "عرض برنامج: " + (swObj ? swObj.name : currentSoftware), "تصفح مميزات البرنامج", "تصفح البرامج");
           });
         });
 
@@ -1958,6 +2082,7 @@
       function openServiceModal(id) {
         const srv = siteConfig.servicesList.find(s => s.id === id);
         if (!srv) return;
+        trackEvent("service", "قراءة تفاصيل: " + srv.title, "فتح نافذة التفاصيل الكاملة للخدمة", "قراءة تفاصيل خدمة");
         activeModalService = srv;
         document.getElementById("modalServiceIcon").innerHTML = `<i data-lucide="${escHtml(srv.icon || "sparkles")}" class="w-6 h-6"></i>`;
         document.getElementById("modalServiceTag").textContent = srv.tag;
@@ -2003,9 +2128,11 @@
         });
       }
       function openDownloadModal(appKey) {
-        updateDownloadModalUI(appKey === "ostaz_pro" ? "ostaz_pro" : "center_pro");
+        const normalized = appKey === "ostaz_pro" ? "ostaz_pro" : "center_pro";
+        updateDownloadModalUI(normalized);
         downloadModal.classList.add("open");
         refreshIcons();
+        trackEvent("download", "فتح مركز التحميل (" + (normalized === "ostaz_pro" ? "Ostaz Pro" : "Center Pro") + ")", "استعراض خيارات Windows و Android APK", "فتح مركز التحميل");
       }
       function closeDownloadModal() { downloadModal.classList.remove("open"); }
       document.getElementById("closeDownloadModal").addEventListener("click", closeDownloadModal);
@@ -2020,6 +2147,7 @@
         const appName = currentDownloadApp === "ostaz_pro" ? "Ostaz Pro (أستاذ برو)" : "Center Pro (سنتر برو)";
         const platLabel = platform === "apk" ? "تطبيق الموبايل Android (.apk)" : "نسخة الكمبيوتر Windows (.exe)";
 
+        trackEvent("download", `تحميل ${appName} (${platform === "apk" ? "APK" : "Windows"})`, `ضغط الزائر على زر تحميل ${platLabel}`, "فتح مركز التحميل");
         if (directUrl && directUrl.startsWith("https://")) {
           window.open(directUrl, "_blank", "noopener,noreferrer");
           showToast(`بدأ تحميل ${appName} — ${platLabel}`);
@@ -2136,6 +2264,7 @@
           clientPhone.focus();
           return;
         }
+        trackEvent("order", "إرسال طلب واتساب: " + serviceType.value, `العميل: ${clientName.value.trim()} (${clientRole.value})`, "إرسال طلب واتساب");
         const url = `https://wa.me/${siteConfig.whatsappIntl}?text=${encodeURIComponent(buildWhatsAppMessage())}`;
         window.open(url, "_blank", "noopener,noreferrer");
         showToast("تم تجهيز طلبك وفتح الواتساب للتنفيذ الفوري!");
@@ -2187,6 +2316,14 @@
       function closeAdminAuth() { adminAuthModal.classList.remove("open"); }
       function openAdminPanel() {
         adminPanelModal.classList.add("open");
+        document.querySelectorAll(".admin-tab-btn").forEach(b => {
+          if (b.getAttribute("data-admin-tab") === activeAdminTab) {
+            b.classList.add("pill-active");
+          } else {
+            b.classList.remove("pill-active");
+            b.style.background = "var(--bg-elevated)";
+          }
+        });
         renderAdminTab(activeAdminTab);
         refreshIcons();
       }
@@ -2245,7 +2382,227 @@
       function renderAdminTab(tab) {
         const body = document.getElementById("adminTabBody");
 
-        if (tab === "general") {
+        if (tab === "analytics") {
+          const t = getTodayParts();
+          ensureYearBucket(t.year);
+          const allYears = Object.keys(analyticsData.years).sort().reverse();
+          if (!analyticsData.years[selectedAnalyticsYear]) {
+            selectedAnalyticsYear = t.year;
+          }
+
+          const curYData = analyticsData.years[selectedAnalyticsYear] || createEmptyYear();
+          const todayVisits = (analyticsData.years[t.year] && analyticsData.years[t.year].days[t.dateKey]) || 0;
+          const thisMonthVisits = (analyticsData.years[t.year] && analyticsData.years[t.year].months[t.monthIdx]) || 0;
+          const selectedYearTotal = curYData.total || 0;
+          const allTimeTotal = allYears.reduce((acc, y) => acc + ((analyticsData.years[y] && analyticsData.years[y].total) || 0), 0);
+
+          // Best month in selected year
+          let bestMonthIdx = 0;
+          let bestMonthVal = -1;
+          (curYData.months || []).forEach((v, idx) => {
+            if (v > bestMonthVal) { bestMonthVal = v; bestMonthIdx = idx; }
+          });
+
+          // Best year across all years
+          let bestYearKey = allYears[0] || t.year;
+          let bestYearVal = -1;
+          allYears.forEach(y => {
+            const val = (analyticsData.years[y] && analyticsData.years[y].total) || 0;
+            if (val > bestYearVal) { bestYearVal = val; bestYearKey = y; }
+          });
+
+          const maxMonthBar = Math.max(1, ...curYData.months);
+
+          // Top clicked elements
+          const topClicks = Object.entries(analyticsData.clickCounts || {})
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 8);
+
+          // Filtered logs
+          const filteredLogs = (analyticsData.logs || []).filter(l => {
+            if (selectedLogFilter === "all") return true;
+            return l.category === selectedLogFilter;
+          }).slice(0, 50);
+
+          const catBadge = {
+            visit: { txt: "زيارة", cls: "bg-[#007e5d]/20 text-[#00a87d]" },
+            software: { txt: "برنامج", cls: "bg-[#f8c828]/20 text-[#f8c828]" },
+            download: { txt: "تحميل", cls: "bg-amber-500/20 text-amber-300" },
+            service: { txt: "خدمة", cls: "bg-emerald-500/20 text-emerald-300" },
+            order: { txt: "طلب واتساب", cls: "bg-green-500/25 text-green-300" },
+            interact: { txt: "تفاعل", cls: "bg-sky-500/20 text-sky-300" }
+          };
+
+          body.innerHTML = `
+            <!-- Top KPI Summary -->
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div class="p-4 rounded-2xl border" style="background: var(--bg-elevated); border-color: var(--border-color);">
+                <p class="text-[11px] font-bold" style="color: var(--text-muted);">زيارات اليوم (${t.dateKey})</p>
+                <p class="text-2xl font-black text-[#f8c828] mt-1">${todayVisits}</p>
+                <p class="text-[10px] mt-0.5 text-[#00a87d]">تتحدث تلقائياً مع كل زيارة</p>
+              </div>
+              <div class="p-4 rounded-2xl border" style="background: var(--bg-elevated); border-color: var(--border-subtle);">
+                <p class="text-[11px] font-bold" style="color: var(--text-muted);">زيارات الشهر الحالي (${ARABIC_MONTHS[t.monthIdx]})</p>
+                <p class="text-2xl font-black text-[#00a87d] mt-1">${thisMonthVisits}</p>
+                <p class="text-[10px] mt-0.5" style="color: var(--text-muted);">تراكمي — لا يُحذف يومياً</p>
+              </div>
+              <div class="p-4 rounded-2xl border" style="background: var(--bg-elevated); border-color: var(--border-subtle);">
+                <p class="text-[11px] font-bold" style="color: var(--text-muted);">إجمالي سنة ${escHtml(selectedAnalyticsYear)}</p>
+                <p class="text-2xl font-black text-[#f8c828] mt-1">${selectedYearTotal}</p>
+                <p class="text-[10px] mt-0.5" style="color: var(--text-muted);">سنة منفصلة بالكامل</p>
+              </div>
+              <div class="p-4 rounded-2xl border" style="background: var(--bg-elevated); border-color: var(--border-subtle);">
+                <p class="text-[11px] font-bold" style="color: var(--text-muted);">إجمالي جميع السنوات</p>
+                <p class="text-2xl font-black mt-1">${allTimeTotal}</p>
+                <p class="text-[10px] mt-0.5 text-[#f8c828]">أقوى سنة: ${escHtml(bestYearKey)} (${bestYearVal})</p>
+              </div>
+            </div>
+
+            <!-- Year Selector + Best Month Highlight -->
+            <div class="p-4 sm:p-5 rounded-2xl border space-y-4" style="background: var(--bg-elevated); border-color: var(--border-color);">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 class="text-sm font-black">تحليل الشهور للسنة المختارة (كل سنة منفصلة)</h4>
+                  <p class="text-xs mt-0.5" style="color: var(--text-muted);">
+                    أقوى شهر في سنة ${escHtml(selectedAnalyticsYear)}: <strong class="text-[#f8c828]">${ARABIC_MONTHS[bestMonthIdx]} (${bestMonthVal} زيارة)</strong>
+                  </p>
+                </div>
+                <div class="flex items-center gap-2">
+                  <label for="admAnalyticsYearSel" class="text-xs font-bold">اختر السنة:</label>
+                  <select id="admAnalyticsYearSel" class="fs-input px-3.5 py-2 rounded-xl text-xs font-extrabold">
+                    ${allYears.map(y => `<option value="${escHtml(y)}" ${y === selectedAnalyticsYear ? "selected" : ""}>سنة ${escHtml(y)} (${analyticsData.years[y].total} زيارة)</option>`).join("")}
+                  </select>
+                </div>
+              </div>
+
+              <!-- 12-Month Bar Chart -->
+              <div class="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-12 gap-2 pt-2 items-end">
+                ${curYData.months.map((val, idx) => {
+                  const pct = Math.max(8, Math.round((val / maxMonthBar) * 100));
+                  const isBest = val > 0 && idx === bestMonthIdx;
+                  return `
+                    <div class="flex flex-col items-center gap-1.5">
+                      <span class="text-[11px] font-black ${isBest ? "text-[#f8c828]" : ""}">${val}</span>
+                      <div class="w-full h-24 rounded-xl flex items-end p-1 border" style="background: var(--bg-primary); border-color: ${isBest ? "var(--gold)" : "var(--border-subtle)"};">
+                        <div class="w-full rounded-lg transition-all duration-500" style="height: ${val === 0 ? 6 : pct}%; background: ${isBest ? "linear-gradient(180deg, #f8c828, #d1a314)" : "linear-gradient(180deg, #00a87d, #007e5d)"}; opacity: ${val === 0 ? 0.25 : 1};"></div>
+                      </div>
+                      <span class="text-[10px] font-bold truncate max-w-full" style="color: ${isBest ? "var(--gold)" : "var(--text-muted)"};">${ARABIC_MONTHS[idx]}</span>
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+
+              <!-- All Years Comparison Strip -->
+              ${allYears.length > 0 ? `
+                <div class="pt-3 border-t flex flex-wrap items-center gap-2" style="border-color: var(--border-subtle);">
+                  <span class="text-xs font-bold" style="color: var(--text-muted);">مقارنة السنوات المسجلة:</span>
+                  ${allYears.map(y => `
+                    <span class="px-2.5 py-1 rounded-lg text-xs font-extrabold border ${y === bestYearKey ? "bg-[#f8c828]/20 text-[#f8c828] border-[#f8c828]/40" : ""}" style="${y === bestYearKey ? "" : "background: var(--bg-card-solid); border-color: var(--border-subtle);"}">
+                      ${escHtml(y)}: ${analyticsData.years[y].total} زيارة ${y === bestYearKey ? "★ الأقوى" : ""}
+                    </span>
+                  `).join("")}
+                </div>
+              ` : ""}
+            </div>
+
+            <!-- Visitor Journey Funnel & Top Clicks -->
+            <div class="grid md:grid-cols-2 gap-4">
+              <div class="p-4 rounded-2xl border space-y-2.5" style="background: var(--bg-elevated); border-color: var(--border-subtle);">
+                <h4 class="text-sm font-black text-[#00a87d]">الزوار وصلوا لإيه داخل الموقع؟ (مسار الرحلة)</h4>
+                <div class="space-y-2">
+                  ${Object.entries(analyticsData.reachedSteps || {}).map(([step, cnt]) => `
+                    <div class="flex items-center justify-between text-xs p-2.5 rounded-xl border" style="background: var(--bg-card-solid); border-color: var(--border-subtle);">
+                      <span class="font-bold">${escHtml(step)}</span>
+                      <span class="px-2.5 py-0.5 rounded-full font-black bg-[#007e5d]/20 text-[#00a87d]">${cnt}</span>
+                    </div>
+                  `).join("")}
+                </div>
+              </div>
+
+              <div class="p-4 rounded-2xl border space-y-2.5" style="background: var(--bg-elevated); border-color: var(--border-subtle);">
+                <h4 class="text-sm font-black text-[#f8c828]">أكثر ما ضغط عليه الزوار (الأزرار والخدمات)</h4>
+                ${topClicks.length ? `
+                  <div class="space-y-2">
+                    ${topClicks.map(([lbl, cnt], i) => `
+                      <div class="flex items-center justify-between gap-2 text-xs p-2.5 rounded-xl border" style="background: var(--bg-card-solid); border-color: var(--border-subtle);">
+                        <span class="font-bold truncate">${i + 1}. ${escHtml(lbl)}</span>
+                        <span class="px-2.5 py-0.5 rounded-full font-black bg-[#f8c828]/20 text-[#f8c828] shrink-0">${cnt} ضغطة</span>
+                      </div>
+                    `).join("")}
+                  </div>
+                ` : `<p class="text-xs py-4 text-center" style="color: var(--text-muted);">لم يتم تسجيل نقرات بعد — ستظهر هنا تلقائياً مع تفاعل الزوار.</p>`}
+              </div>
+            </div>
+
+            <!-- Detailed Activity Log -->
+            <div class="p-4 rounded-2xl border space-y-3" style="background: var(--bg-elevated); border-color: var(--border-subtle);">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h4 class="text-sm font-black">سجل نشاط الزوار التفصيلي (آخر ${filteredLogs.length} حدث)</h4>
+                <div class="flex flex-wrap gap-1.5">
+                  ${[
+                    { id: "all", lbl: "الكل" },
+                    { id: "visit", lbl: "زيارات" },
+                    { id: "software", lbl: "برامج" },
+                    { id: "download", lbl: "تحميلات" },
+                    { id: "service", lbl: "خدمات" },
+                    { id: "order", lbl: "طلبات واتساب" }
+                  ].map(f => `
+                    <button type="button" data-log-filter="${f.id}" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border ${selectedLogFilter === f.id ? "pill-active" : ""}" style="${selectedLogFilter === f.id ? "" : "background: var(--bg-card-solid); border-color: var(--border-subtle);"}">${f.lbl}</button>
+                  `).join("")}
+                </div>
+              </div>
+
+              <div class="max-h-64 overflow-y-auto space-y-2 pr-1">
+                ${filteredLogs.length ? filteredLogs.map(log => {
+                  const b = catBadge[log.category] || catBadge.interact;
+                  return `
+                    <div class="p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs" style="background: var(--bg-card-solid); border-color: var(--border-subtle);">
+                      <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-2 flex-wrap">
+                          <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold ${b.cls}">${b.txt}</span>
+                          <span class="font-bold">${escHtml(log.label)}</span>
+                        </div>
+                        ${log.detail ? `<p class="text-[11px] mt-1" style="color: var(--text-muted);">${escHtml(log.detail)}</p>` : ""}
+                      </div>
+                      <span class="text-[10px] font-bold shrink-0" dir="ltr" style="color: var(--text-muted);">${escHtml(log.date)} • ${escHtml(log.time)}</span>
+                    </div>
+                  `;
+                }).join("") : `<p class="text-xs text-center py-6" style="color: var(--text-muted);">لا توجد أحداث مسجلة في هذا الفلتر حتى الآن.</p>`}
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style="border-color: var(--border-subtle);">
+                <button id="exportAnalyticsBtn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-extrabold btn-gold">تصدير تقرير الإحصائيات (JSON)</button>
+                <button id="clearLogsOnlyBtn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-bold btn-outline">مسح سجل الأحداث فقط (مع الاحتفاظ بإحصائيات الشهور والسنوات)</button>
+              </div>
+            </div>
+          `;
+
+          document.getElementById("admAnalyticsYearSel").addEventListener("change", function () {
+            selectedAnalyticsYear = this.value;
+            renderAdminTab("analytics");
+          });
+          body.querySelectorAll("[data-log-filter]").forEach(btn => {
+            btn.addEventListener("click", function () {
+              selectedLogFilter = btn.getAttribute("data-log-filter");
+              renderAdminTab("analytics");
+            });
+          });
+          document.getElementById("exportAnalyticsBtn").addEventListener("click", function () {
+            const blob = new Blob([JSON.stringify(analyticsData, null, 2)], { type: "application/json" });
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = `fast-service-analytics-${selectedAnalyticsYear}.json`;
+            a.click();
+            showToast("تم تصدير تقرير الإحصائيات بنجاح!");
+          });
+          document.getElementById("clearLogsOnlyBtn").addEventListener("click", function () {
+            analyticsData.logs = [];
+            saveAnalytics(analyticsData);
+            renderAdminTab("analytics");
+            showToast("تم مسح سجل الأحداث مع الاحتفاظ الكامل بإحصائيات الشهور والسنوات");
+          });
+
+        } else if (tab === "general") {
           body.innerHTML = `
             <div class="grid sm:grid-cols-2 gap-4">
               <div>
@@ -3062,8 +3419,30 @@
       // =========================================================
       // التشغيل الأولي + تحديث سنة الحقوق تلقائياً
       // =========================================================
+      // Track section scroll reach milestones once per session
+      const sectionReachObserver = new IntersectionObserver(entries => {
+        entries.forEach(entry => {
+          if (!entry.isIntersecting) return;
+          const id = entry.target.id;
+          if (sessionReachedSections[id]) return;
+          sessionReachedSections[id] = true;
+          if (id === "software") trackEvent("interact", "وصل الزائر لقسم البرامج", "تصفح قسم Center Pro و Ostaz Pro", "تصفح البرامج");
+          if (id === "services") trackEvent("interact", "وصل الزائر لباقة الخدمات الرقمية", "تصفح الخدمات الرقمية");
+          if (id === "order") trackEvent("interact", "وصل الزائر لنموذج الطلب والواتساب", "جاهز لإرسال طلب", "الوصول لنموذج الطلب");
+        });
+      }, { threshold: 0.25 });
+      ["software", "services", "order"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) sectionReachObserver.observe(el);
+      });
+
+      document.getElementById("floatingWaLink").addEventListener("click", function () {
+        trackEvent("order", "ضغط على زر الواتساب العائم", "تواصل مباشر عبر الزر العائم", "إرسال طلب واتساب");
+      });
+
       window.addEventListener("load", function () {
         document.getElementById("yearSpan").textContent = String(new Date().getFullYear());
+        recordPageVisit();
         applySiteConfig();
         renderPersona("teacher");
         attachTiltListeners();
